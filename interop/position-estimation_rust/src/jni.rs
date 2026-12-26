@@ -1,12 +1,9 @@
 //! Documentation for jni module.
 
-use std::ptr::null_mut;
-
 use jni::{
-    bind_java_type,
-    objects::{JClass, JObject, JObjectArray},
-    sys::jobject,
-    Env, EnvUnowned,
+    bind_java_type, native_method,
+    objects::{JObject, JObjectArray},
+    Env, NativeMethod,
 };
 use log::{debug, LevelFilter};
 
@@ -53,39 +50,33 @@ bind_java_type! {
     },
 }
 
-// SAFETY: There is no other global function of this name.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_app_grapheneos_networklocation_interop_position_1estimation_PositionEstimation_estimatePosition<'local>(
-    mut unowned_env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-    measurements: JObjectArray<'local, JMeasurement<'local>>,
-) -> jobject {
-    unowned_env
-        .with_env(|env| -> jni::errors::Result<jobject> {
-            Ok(match estimate_position_jni(env, &measurements)? {
-                Some(position) => JObject::from(position).into_raw(),
-                None => null_mut(),
-            })
-        })
-        .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
-}
+const _: NativeMethod = native_method! {
+    java_type = app.grapheneos.networklocation.interop.position_estimation.PositionEstimation,
+    type_map = {
+        JMeasurement => app.grapheneos.networklocation.interop.position_estimation.Measurement,
+        JPosition => app.grapheneos.networklocation.interop.position_estimation.Position,
+    },
+    extern fn estimate_position(measurements: JMeasurement[]) -> JPosition,
+    fn = estimate_position_jni,
+};
 
 fn estimate_position_jni<'local>(
     env: &mut Env<'local>,
-    measurements: &JObjectArray<'local, JMeasurement<'local>>,
-) -> jni::errors::Result<Option<JPosition<'local>>> {
+    _this: JObject<'local>,
+    measurements: JObjectArray<'local, JMeasurement<'local>>,
+) -> jni::errors::Result<JPosition<'local>> {
     logger::init(
         logger::Config::default()
             .with_tag_on_device("PositionEstimation")
             .with_max_level(LevelFilter::Info),
     );
 
-    let len = env.get_array_length(measurements)? as usize;
+    let len = measurements.len(env)?;
     debug!("number of measurements: {}", len);
 
     let mut converted = Vec::with_capacity(len);
     for index in 0..len {
-        let m = env.get_object_array_element(measurements, index)?;
+        let m = measurements.get_element(env, index)?;
         let pos = m.position(env)?;
 
         let x = pos.x(env)?;
@@ -104,7 +95,7 @@ fn estimate_position_jni<'local>(
     }
 
     let Some(estimated) = estimate_position(&converted) else {
-        return Ok(None);
+        return Ok(JPosition::null());
     };
     // kept from the previous version of the JNI binding to avoid dead_code error
     let _inliers_size = estimated.inliers_size;
@@ -113,7 +104,7 @@ fn estimate_position_jni<'local>(
     let x = new_coordinate(env, &p.x)?;
     let y = new_coordinate(env, &p.y)?;
     let z = new_coordinate(env, &p.z)?;
-    Ok(Some(JPosition::new(env, &x, &y, &z)?))
+    JPosition::new(env, &x, &y, &z)
 }
 
 fn read_coordinate(env: &mut Env, c: &JCoordinate) -> jni::errors::Result<Coordinate> {
